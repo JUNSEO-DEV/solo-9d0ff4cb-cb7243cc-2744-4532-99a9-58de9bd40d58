@@ -39,9 +39,12 @@ def connect(db_path: str) -> sqlite3.Connection:
     return conn
 
 
-def json_error(message: str, status: int = 400):
+def json_error(message: str, status: int = 400, code: str | None = None):
     from flask import jsonify
-    response = jsonify({"ok": False, "error": message})
+    body: dict = {"ok": False, "error": message}
+    if code:
+        body["code"] = code
+    response = jsonify(body)
     response.status_code = status
     return response
 

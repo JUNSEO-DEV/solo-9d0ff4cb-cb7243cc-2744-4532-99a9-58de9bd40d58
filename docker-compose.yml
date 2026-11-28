@@ -6,6 +6,12 @@ services:
     environment:
       APP_MODULE: center_app
       CENTER_DB: /data/center.db
+      # Independent volume for the durable high-water-mark ledger. A center
+      # database rollback (old backup) does not touch this volume.
+      HWM_DB: /hwm/hwm.db
+      # Set DR_MODE=1 to boot the restored center in disaster mode: the
+      # allocation gate starts closed and the operator opens it on the page.
+      DR_MODE: "${DR_MODE:-0}"
       SEGMENT_SIZE: "10"
       STATION_A_URL: http://station-a:8000
       STATION_B_URL: http://station-b:8000
@@ -13,6 +19,7 @@ services:
       - "8080:8000"
     volumes:
       - center-data:/data
+      - center-hwm:/hwm
 
   station-a:
     image: serial-issuer:latest
@@ -48,5 +55,6 @@ services:
 
 volumes:
   center-data:
+  center-hwm:
   station-a-data:
   station-b-data:

@@ -123,6 +123,7 @@ def main() -> int:
         port_c, port_a, port_b = free_port(), free_port(), free_port()
         common_env = {
             "CENTER_DB": os.path.join(state, "center.db"),
+            "HWM_DB": os.path.join(state, "hwm.db"),
             "SEGMENT_SIZE": "10",
             "STATEDIR": state,
             "FLASK_ENV": "testing",

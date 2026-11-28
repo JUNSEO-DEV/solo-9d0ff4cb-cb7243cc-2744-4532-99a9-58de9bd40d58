@@ -74,6 +74,12 @@ def init_db() -> None:
                 key   TEXT PRIMARY KEY,
                 value INTEGER NOT NULL DEFAULT 0
             );
+
+            -- Small key/value bag for dashboard state (e.g. last pull error).
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
         conn.execute(
@@ -96,7 +102,9 @@ def is_offline(conn: sqlite3.Connection) -> bool:
 # Center communication
 # --------------------------------------------------------------------------
 class CenterUnavailable(Exception):
-    pass
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 def center_post(path: str, body: dict) -> dict:
@@ -112,8 +120,10 @@ def center_post(path: str, body: dict) -> dict:
         raise CenterUnavailable(f"non-json response HTTP {resp.status_code}") from exc
     if resp.status_code != 200 or not data.get("ok"):
         # The center explicitly simulates a lost receipt with HTTP 502 after
-        # committing. Treat every non-2xx as "unknown outcome", not as failure.
-        raise CenterUnavailable(data.get("error", f"HTTP {resp.status_code}"))
+        # committing. Treat every non-2xx as "unknown outcome", not as failure;
+        # the machine code (e.g. dr_gate_closed) is carried along for the UI.
+        raise CenterUnavailable(data.get("error", f"HTTP {resp.status_code}"),
+                                data.get("code"))
     return data
 
 
@@ -136,6 +146,8 @@ def pull_segment() -> dict:
             # request id while this row stays with its last error.
             conn.execute("UPDATE pending_calls SET last_error=? WHERE request_id=?",
                          (str(exc), request_id))
+            _set_meta(conn, "last_pull_error",
+                      f"{utcnow()}｜{str(exc)[:160]}")
             conn.close()
             raise
 
@@ -147,10 +159,22 @@ def pull_segment() -> dict:
              data["start_no"], data.get("source", "fresh"), utcnow()),
         )
         conn.execute("DELETE FROM pending_calls WHERE request_id=?", (request_id,))
+        _set_meta(conn, "last_pull_ok",
+                  f"{utcnow()}｜{data['start_no']}..{data['end_no']}"
+                  f"（{data.get('source', 'fresh')}）")
+        conn.execute("DELETE FROM meta WHERE key='last_pull_error'")
         conn.commit()
         return data
     finally:
         conn.close()
+
+
+def _set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
+    conn.execute(
+        "INSERT INTO meta(key, value) VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
 
 
 def sync_issued_numbers() -> tuple[int, str | None]:
@@ -277,7 +301,7 @@ def manual_pull():
     try:
         data = pull_segment()
     except CenterUnavailable as exc:
-        return json_error(f"center unreachable: {exc}", 503)
+        return json_error(f"center unreachable: {exc}", 503, exc.code)
     return redirect(url_for("dashboard")) if not request.is_json else json_ok(data)
 
 
@@ -382,6 +406,9 @@ def _attempt_return(request_id: str, grant_id: str) -> str | None:
     try:
         conn.execute("BEGIN IMMEDIATE")
         disposition = data.get("disposition", "recycled_available")
+        # recycled_available -> the tail entered the pool. Everything else
+        # (double-return rejection, DR quarantine) means it will never come
+        # back; the local segment is simply closed either way.
         new_status = "returned" if disposition == "recycled_available" \
             else "return_rejected"
         conn.execute(
@@ -463,6 +490,8 @@ def api_overview():
             "SELECT * FROM segments WHERE status='active'"
         ).fetchall()
         stock = sum(r["end_no"] - r["next_no"] + 1 for r in active)
+        meta_rows = conn.execute("SELECT key, value FROM meta").fetchall()
+        meta = {r["key"]: r["value"] for r in meta_rows}
     finally:
         conn.close()
     return json_ok({
@@ -472,6 +501,8 @@ def api_overview():
         "segments": segments,
         "issued": issued,
         "pending_calls": pending,
+        "last_pull_error": meta.get("last_pull_error"),
+        "last_pull_ok": meta.get("last_pull_ok"),
     })
 
 
@@ -493,6 +524,8 @@ def dashboard():
             "SELECT * FROM segments WHERE status='active'"
         ).fetchall()
         stock = sum(r["end_no"] - r["next_no"] + 1 for r in active)
+        meta_rows = conn.execute("SELECT key, value FROM meta").fetchall()
+        meta = {r["key"]: r["value"] for r in meta_rows}
     finally:
         conn.close()
     return render_template(
@@ -503,6 +536,8 @@ def dashboard():
         pending=pending,
         offline=offline,
         stock=stock,
+        last_pull_error=meta.get("last_pull_error"),
+        last_pull_ok=meta.get("last_pull_ok"),
     )
 
 

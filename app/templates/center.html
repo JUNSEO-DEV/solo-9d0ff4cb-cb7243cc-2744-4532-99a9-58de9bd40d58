@@ -17,12 +17,58 @@
     button { padding: 5px 12px; border-radius: 6px; border: 1px solid #888;
              background: #fff; cursor: pointer; }
     button.primary { background: #1f6feb; color: #fff; border-color: #1f6feb; }
+    button.danger { background: #b42318; color: #fff; border-color: #b42318; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
     code { background: #f4f4f4; padding: 1px 4px; border-radius: 4px; }
   </style>
 </head>
 <body>
 <h1>发号中心（独立 SQLite：center.db）</h1>
+
+{% if notice %}
+<div class="card" style="background:#eef4ff;border-color:#1f6feb;">
+  <strong>操作提示：</strong>{{ notice }}
+</div>
+{% endif %}
+
+<div class="card">
+  <strong>灾备模式：</strong>
+  {% if dr_mode %}
+    <span class="pill bad">开启（DR_MODE=1，从旧备份恢复）</span>
+  {% else %}
+    <span class="pill ok">关闭（正常运行）</span>
+  {% endif %}
+  &nbsp;｜&nbsp;
+  <strong>独立上界卷可信上界 HWM：</strong>
+  {% if hwm is none %}<code class="pill bad">无可信上界</code>
+  {% else %}<code>{{ hwm }}</code>{% endif %}
+  {% if hwm_error %}<span class="pill bad">上界卷读取失败：{{ hwm_error }}</span>{% endif %}
+  &nbsp;｜&nbsp;
+  <strong>领段门控：</strong>
+  {% if not dr_mode %}
+    <span class="pill ok">正常模式（门控不生效）</span>
+  {% elif gate_allowed %}
+    <span class="pill ok">已开放（仅发 HWM 之上的全新号段）</span>
+  {% elif gate_reason == 'dr_hwm_untrusted' %}
+    <span class="pill bad">停领（读不到可信上界）</span>
+  {% else %}
+    <span class="pill warn">停领（值班员尚未开放）</span>
+  {% endif %}
+  {% if dr_state.opened_at or dr_state.closed_at %}
+    <p class="muted" style="margin:6px 0 0;">
+      最近开放：{{ dr_state.opened_at or '—' }} ｜ 最近关闭：{{ dr_state.closed_at or '—' }}
+      ｜ 操作人：{{ dr_state.operator or '—' }}
+    </p>
+  {% endif %}
+  {% if dr_mode %}
+  <p style="margin-top:8px;">
+    <form method="post" action="{{ url_for('dr_open_gate') }}">
+      <button type="submit" class="primary">值班员确认：开放领段（要求存在可信上界）</button></form>
+    <form method="post" action="{{ url_for('dr_close_gate') }}">
+      <button type="submit" class="danger">紧急关闭领段</button></form>
+  </p>
+  {% endif %}
+</div>
 
 <div class="card">
   <strong>下一个全新号段起点：</strong><code>{{ next_start }}</code>
@@ -38,7 +84,48 @@
     <form method="post" action="{{ url_for('sim_lose_receipt', on=1) }}">
       <button type="submit">模拟中心丢回执</button></form>
   {% endif %}
+  &nbsp;&nbsp;
+  <strong>上界写入故障模拟：</strong>
+  {% if hwm_write_fail %}
+    <span class="pill bad">开启（独立上界卷写入将失败 → 跳号）</span>
+    <form method="post" action="{{ url_for('sim_hwm_write_fail', on=0) }}">
+      <button type="submit">恢复上界写入</button></form>
+  {% else %}
+    <span class="pill ok">关闭</span>
+    <form method="post" action="{{ url_for('sim_hwm_write_fail', on=1) }}">
+      <button type="submit">模拟上界写入失败</button></form>
+  {% endif %}
 </div>
+
+<h2>独立上界卷台账（hwm_ledger，独立数据卷，追加只增）</h2>
+<table>
+  <tr><th>#</th><th>类型</th><th>上界 end_no</th><th>工位</th><th>授权号</th><th>请求号</th><th>落盘时间</th></tr>
+  {% for h in hwm_ledger %}
+  <tr>
+    <td>{{ h.id }}</td>
+    <td><span class="pill
+        {{ 'ok' if h.kind == 'grant' else ('warn' if h.kind == 'backfill' else 'bad') }}">
+        {{ h.kind }}</span></td>
+    <td><code>{{ h.end_no }}</code></td>
+    <td>{{ h.station_id or '—' }}</td>
+    <td>{% if h.grant_id %}<code>{{ h.grant_id[:18] }}…</code>{% else %}—{% endif %}</td>
+    <td>{% if h.request_id %}<code>{{ h.request_id[:16] }}…</code>{% else %}—{% endif %}</td>
+    <td>{{ h.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="7" class="muted">上界卷为空（无可信上界，灾备模式下持续停领）</td></tr>{% endfor %}
+</table>
+
+<h2>跳号记录（skipped_segments：上界未持久化、永久停用的区间）</h2>
+<table>
+  <tr><th>区间</th><th>请求号</th><th>原因</th><th>时间</th></tr>
+  {% for s in skipped %}
+  <tr>
+    <td>{{ s.start_no }} – {{ s.end_no }}</td>
+    <td>{% if s.request_id %}<code>{{ s.request_id[:16] }}…</code>{% else %}—{% endif %}</td>
+    <td>{{ s.reason }}</td><td>{{ s.created_at }}</td>
+  </tr>
+  {% else %}<tr><td colspan="4" class="muted">暂无跳号</td></tr>{% endfor %}
+</table>
 
 <h2>工位实时视图（代理查询，离线显示不可达）</h2>
 <div class="grid">

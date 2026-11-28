@@ -1,5 +1,4 @@
 .venv/
-data/*.db
-data/*.db-*
+data/
 __pycache__/
 *.pyc

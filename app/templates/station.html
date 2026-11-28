@@ -36,6 +36,19 @@
   &nbsp;｜&nbsp; 本地余号：<code>{{ stock }}</code>
 </div>
 
+{% if last_pull_error %}
+<div class="card" style="background:#fde9c9;border-color:#b42318;">
+  <strong>最近领段失败：</strong><code style="white-space:normal;">{{ last_pull_error }}</code>
+  <p class="muted" style="margin:6px 0 0;">
+    中心灾备停领或不可达时，本工位继续使用本地余号发号，余号耗尽即硬停止，不会领到重号。
+  </p>
+</div>
+{% elif last_pull_ok %}
+<div class="card" style="background:#d9f2e0;">
+  <strong>最近领段成功：</strong><code>{{ last_pull_ok }}</code>
+</div>
+{% endif %}
+
 <div class="card">
   <form method="post" action="{{ url_for('issue_one') }}">
     <button type="submit" class="primary">贴一个流水号（发号）</button></form>
